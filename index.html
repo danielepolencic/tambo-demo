@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Streaming Zod - Minimal Demo</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0a0a0a; color: #e0e0e0; padding: 2rem; }
+  h1 { font-size: 1.4rem; margin-bottom: 0.3rem; }
+  .subtitle { color: #888; font-size: 0.85rem; margin-bottom: 1.5rem; }
+  button {
+    background: #2563eb; color: white; border: none; padding: 0.6rem 1.2rem;
+    border-radius: 6px; cursor: pointer; font-size: 0.9rem; margin-bottom: 1.5rem;
+  }
+  button:hover { background: #1d4ed8; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 1.5rem; }
+  .panel { background: #141414; border: 1px solid #262626; border-radius: 8px; padding: 1rem; }
+  .panel-title { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: #666; margin-bottom: 0.75rem; }
+
+  /* Raw JSON stream */
+  #raw-json {
+    font-family: "SF Mono", "Fira Code", monospace; font-size: 0.8rem;
+    white-space: pre-wrap; word-break: break-all; color: #a3e635;
+    min-height: 120px; line-height: 1.5;
+  }
+  #raw-json .cursor { animation: blink 0.6s step-end infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* Profile card */
+  .card { display: flex; gap: 1rem; align-items: flex-start; }
+  .card-avatar {
+    width: 64px; height: 64px; border-radius: 50%; background: #262626;
+    flex-shrink: 0; overflow: hidden; transition: opacity 0.3s;
+  }
+  .card-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .card-avatar .streaming-url {
+    font-family: "SF Mono", monospace; font-size: 0.45rem; color: #ef4444;
+    padding: 4px; word-break: break-all; line-height: 1.2;
+    display: flex; align-items: center; height: 100%;
+  }
+  .card-body { flex: 1; min-width: 0; }
+  .card-name {
+    font-size: 1.1rem; font-weight: 600; margin-bottom: 0.3rem;
+    min-height: 1.4em; background: #1e1e1e; border-radius: 4px;
+    transition: background 0.3s;
+  }
+  .card-name.filled { background: transparent; }
+  .card-bio {
+    font-size: 0.85rem; color: #aaa; line-height: 1.4; margin-bottom: 0.5rem;
+    min-height: 2.8em; background: #1e1e1e; border-radius: 4px;
+    transition: background 0.3s;
+  }
+  .card-bio.filled { background: transparent; }
+  .card-tags { display: flex; gap: 0.4rem; flex-wrap: wrap; min-height: 1.6em; }
+  .tag {
+    background: #1e3a5f; color: #60a5fa; font-size: 0.75rem;
+    padding: 0.2rem 0.5rem; border-radius: 4px;
+    animation: fadeIn 0.2s ease-out;
+  }
+  @keyframes fadeIn { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: scale(1); } }
+
+  /* Schema panel */
+  .schema-panel { background: #141414; border: 1px solid #262626; border-radius: 8px; padding: 1rem; }
+  #json-schema {
+    font-family: "SF Mono", "Fira Code", monospace; font-size: 0.75rem;
+    white-space: pre-wrap; color: #888; line-height: 1.5;
+  }
+
+  /* Strategy table */
+  .strategy-row { display: flex; justify-content: space-between; padding: 0.3rem 0; border-bottom: 1px solid #1e1e1e; font-size: 0.8rem; }
+  .strategy-row:last-child { border-bottom: none; }
+  .strategy-key { font-family: "SF Mono", monospace; color: #e0e0e0; }
+  .strategy-badge { font-size: 0.7rem; padding: 0.15rem 0.4rem; border-radius: 3px; }
+  .strategy-badge.streamable { background: #14532d; color: #4ade80; }
+  .strategy-badge.atomic { background: #451a03; color: #fb923c; }
+  .strategy-badge.array { background: #1e1b4b; color: #a78bfa; }
+
+  /* Speed control */
+  .controls { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
+  .speed-control { display: flex; align-items: center; gap: 0.5rem; }
+  .speed-control label { font-size: 0.8rem; color: #888; }
+  .speed-control input[type="range"] { width: 100px; }
+  .speed-value { font-size: 0.75rem; color: #666; font-family: monospace; }
+</style>
+</head>
+<body>
+
+<h1>Streaming Zod</h1>
+<p class="subtitle">LLM streams JSON token by token. <code>partial-json</code> parses incomplete fragments. Component renders progressively.</p>
+
+<div class="controls">
+  <button id="start-btn" onclick="startStream()">Start Streaming</button>
+  <div class="speed-control">
+    <label>Speed</label>
+    <input type="range" id="speed" min="5" max="100" value="35">
+    <span class="speed-value" id="speed-value">35ms</span>
+  </div>
+</div>
+
+<div class="panels">
+  <div class="panel">
+    <div class="panel-title">Raw JSON stream (accumulated)</div>
+    <div id="raw-json"><span class="cursor">|</span></div>
+  </div>
+  <div class="panel">
+    <div class="panel-title">Profile Card (rendered from partial props)</div>
+    <div id="profile-card">
+      <div class="card">
+        <div class="card-avatar" id="card-avatar"></div>
+        <div class="card-body">
+          <div class="card-name" id="card-name"></div>
+          <div class="card-bio" id="card-bio"></div>
+          <div class="card-tags" id="card-tags"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="panels">
+  <div class="panel">
+    <div class="panel-title">Streaming strategy (derived from schema)</div>
+    <div id="strategy-table"></div>
+  </div>
+  <div class="schema-panel">
+    <div class="panel-title">Zod Schema &rarr; JSON Schema (sent to LLM as tool definition)</div>
+    <div id="json-schema"></div>
+  </div>
+</div>
+
+<script type="module">
+import { z } from "https://esm.sh/zod@3.24.4";
+import zodToJsonSchema from "https://esm.sh/zod-to-json-schema@3.24.5";
+import { parse as parsePartialJson } from "https://esm.sh/partial-json@0.1.7";
+
+// ── 1. Define the Zod schema ──────────────────────────────────
+const ProfileSchema = z.object({
+  name: z.string().describe("Full name"),
+  bio: z.string().describe("Short biography"),
+  avatar: z.string().url().describe("Avatar image URL"),
+  tags: z.array(z.string()).describe("List of skills or interests"),
+});
+
+// ── 2. Convert to JSON Schema (this is what the LLM sees) ────
+const jsonSchema = zodToJsonSchema(ProfileSchema, { target: "openAi" });
+document.getElementById("json-schema").textContent = JSON.stringify(jsonSchema, null, 2);
+
+// ── 3. Derive streaming strategy from the schema ─────────────
+//
+// Introspect each property in the JSON Schema to decide:
+//   "streamable" → show partial values as they arrive (long text)
+//   "atomic"     → only show when the value is complete (urls, numbers, enums, booleans)
+//   "array"      → stream settled elements, hold back the last one
+//
+// This is the key insight: the schema already tells you how to stream.
+//
+function deriveStreamingStrategy(schema) {
+  const props = schema.properties || {};
+  const strategy = {};
+  for (const [key, prop] of Object.entries(props)) {
+    if (prop.type === "string" && prop.format) {
+      // format: "uri", "email", "uuid", "date-time", etc. → atomic
+      strategy[key] = "atomic";
+    } else if (prop.type === "string" && prop.enum) {
+      strategy[key] = "atomic";
+    } else if (prop.type === "string") {
+      strategy[key] = "streamable";
+    } else if (prop.type === "number" || prop.type === "integer") {
+      strategy[key] = "atomic";
+    } else if (prop.type === "boolean") {
+      strategy[key] = "atomic";
+    } else if (prop.type === "array") {
+      strategy[key] = "array";
+    } else if (prop.enum) {
+      strategy[key] = "atomic";
+    } else {
+      strategy[key] = "atomic"; // default: safe fallback
+    }
+  }
+  return strategy;
+}
+
+const streamStrategy = deriveStreamingStrategy(jsonSchema);
+console.log("Streaming strategy (derived from schema):", streamStrategy);
+
+// Render strategy table
+const strategyEl = document.getElementById("strategy-table");
+for (const [key, strategy] of Object.entries(streamStrategy)) {
+  const schemaInfo = jsonSchema.properties[key];
+  const reason = strategy === "atomic"
+    ? (schemaInfo.format ? `format: "${schemaInfo.format}"` : schemaInfo.enum ? "enum" : `type: "${schemaInfo.type}"`)
+    : strategy === "array" ? "type: array → hold last element" : "type: string → stream chars";
+  strategyEl.innerHTML += `
+    <div class="strategy-row">
+      <span class="strategy-key">${key}</span>
+      <span>
+        <span style="color:#666;font-size:0.7rem;margin-right:0.5rem">${reason}</span>
+        <span class="strategy-badge ${strategy}">${strategy}</span>
+      </span>
+    </div>`;
+}
+
+// ── 4. Schema-aware prop filter ──────────────────────────────
+//
+// Given partial props from partial-json, filter out fields that
+// aren't ready to render yet based on their streaming strategy.
+//
+// "prev" tracks the last emitted value per field, so we can detect
+// when an atomic value has settled (stopped changing between parses).
+//
+let prev = {};
+
+function filterProps(partial, complete = false) {
+  if (complete) {
+    prev = {};
+    return partial; // stream is done, everything is safe
+  }
+
+  const filtered = {};
+  for (const [key, value] of Object.entries(partial)) {
+    const strategy = streamStrategy[key] || "atomic";
+
+    if (strategy === "streamable") {
+      // Always pass through — partial text is fine
+      filtered[key] = value;
+    } else if (strategy === "atomic") {
+      // Only emit when the value has stabilised (same as previous parse).
+      // If partial-json is still extending the string, it changes every char.
+      // Once the JSON value is closed (closing quote seen), it stops changing.
+      if (prev[key] !== undefined && JSON.stringify(prev[key]) === JSON.stringify(value)) {
+        filtered[key] = value;
+      }
+      // else: still changing, hold it back
+    } else if (strategy === "array") {
+      // Emit all elements except the last (which may be mid-stream)
+      if (Array.isArray(value) && value.length > 1) {
+        filtered[key] = value.slice(0, -1);
+      }
+      // else: only 1 element or empty, hold back
+    }
+  }
+
+  prev = structuredClone(partial);
+  return filtered;
+}
+
+// ── 5. Simulated LLM response ────────────────────────────────
+const FAKE_RESPONSE = JSON.stringify({
+  name: "Ada Lovelace",
+  bio: "Mathematician and writer, chiefly known for her work on Charles Babbage's proposed mechanical general-purpose computer, the Analytical Engine. Often regarded as the first computer programmer.",
+  avatar: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a4/Ada_Lovelace_portrait.jpg/220px-Ada_Lovelace_portrait.jpg",
+  tags: ["mathematics", "computing", "pioneer", "analytical engine"],
+});
+
+// ── 6. Rendering (dumb — just renders whatever props it gets) ─
+//
+// The render function no longer needs to be smart about URLs,
+// partial tags, etc. All that logic lives in filterProps() which
+// is driven by the schema.
+//
+function renderCard(props) {
+  const nameEl = document.getElementById("card-name");
+  const bioEl = document.getElementById("card-bio");
+  const avatarEl = document.getElementById("card-avatar");
+  const tagsEl = document.getElementById("card-tags");
+
+  if (props.name) {
+    nameEl.textContent = props.name;
+    nameEl.classList.add("filled");
+  }
+  if (props.bio) {
+    bioEl.textContent = props.bio;
+    bioEl.classList.add("filled");
+  }
+  if (props.avatar && !avatarEl.querySelector("img")) {
+    avatarEl.innerHTML = "";
+    const img = document.createElement("img");
+    img.src = props.avatar;
+    avatarEl.appendChild(img);
+  }
+  if (props.tags && Array.isArray(props.tags)) {
+    const existing = tagsEl.children.length;
+    for (let i = existing; i < props.tags.length; i++) {
+      if (props.tags[i]) {
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = props.tags[i];
+        tagsEl.appendChild(tag);
+      }
+    }
+  }
+}
+
+// ── 7. The streaming loop ────────────────────────────────────
+async function startStream() {
+  const btn = document.getElementById("start-btn");
+  btn.disabled = true;
+
+  // Reset UI
+  prev = {};
+  document.getElementById("card-name").textContent = "";
+  document.getElementById("card-name").classList.remove("filled");
+  document.getElementById("card-bio").textContent = "";
+  document.getElementById("card-bio").classList.remove("filled");
+  document.getElementById("card-avatar").innerHTML = "";
+  document.getElementById("card-tags").innerHTML = "";
+  document.getElementById("raw-json").textContent = "";
+
+  let accumulated = "";
+
+  for (const char of FAKE_RESPONSE) {
+    accumulated += char;
+
+    // Show raw JSON with blinking cursor
+    document.getElementById("raw-json").innerHTML =
+      escapeHtml(accumulated) + '<span class="cursor">|</span>';
+
+    try {
+      const partial = parsePartialJson(accumulated);
+      if (typeof partial === "object" && partial !== null) {
+        // Filter props based on schema-derived streaming strategy
+        const safe = filterProps(partial);
+        renderCard(safe);
+      }
+    } catch {
+      // Not parseable yet, skip
+    }
+
+    const delay = parseInt(document.getElementById("speed").value);
+    await new Promise((r) => setTimeout(r, delay));
+  }
+
+  // Stream complete — render everything (filterProps with complete=true skips all guards)
+  const final = JSON.parse(accumulated);
+  renderCard(filterProps(final, true));
+
+  document.getElementById("raw-json").textContent = accumulated;
+  btn.disabled = false;
+}
+
+function escapeHtml(str) {
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Speed slider display
+document.getElementById("speed").addEventListener("input", (e) => {
+  document.getElementById("speed-value").textContent = e.target.value + "ms";
+});
+
+// Expose to onclick
+window.startStream = startStream;
+</script>
+
+</body>
+</html>
